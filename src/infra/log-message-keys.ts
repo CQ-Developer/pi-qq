@@ -21,6 +21,7 @@ const LOG_MESSAGE_KEYS = {
   "inbound message": "log.inboundMessage",
   "message handler rejected": "log.botHandlerRejected",
   "message received": "log.messageReceived",
+  "model error truncated": "log.modelErrorTruncated",
   "no bound user; reply skipped": "log.noBoundUser",
   "no injectable content after attachment handling": "log.noInjectableContent",
   "passive send failed; retrying proactively": "log.passiveSendFailed",

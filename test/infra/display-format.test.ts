@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatTokenCount } from "../../src/infra/display-format";
+import { formatBytes, formatTokenCount, truncateDisplayText } from "../../src/infra/display-format";
 
 describe("formatTokenCount", () => {
   it("小于 1k", () => {
@@ -22,5 +22,27 @@ describe("formatTokenCount", () => {
 describe("formatBytes", () => {
   it("MB 格式", () => {
     expect(formatBytes(10 * 1024 * 1024)).toBe("10.0MB");
+  });
+});
+
+describe("truncateDisplayText", () => {
+  it("keeps short text unchanged", () => {
+    expect(truncateDisplayText("short", 10)).toBe("short");
+  });
+
+  it("truncates ASCII and appends an ellipsis", () => {
+    expect(truncateDisplayText("abcdef", 3)).toBe("abc…");
+  });
+
+  it("handles CJK characters", () => {
+    expect(truncateDisplayText("你好世界", 2)).toBe("你好…");
+  });
+
+  it("does not split surrogate pairs", () => {
+    expect(truncateDisplayText("😀😀", 1)).toBe("😀…");
+  });
+
+  it("returns empty text for a non-positive limit", () => {
+    expect(truncateDisplayText("abc", 0)).toBe("");
   });
 });

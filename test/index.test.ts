@@ -471,6 +471,50 @@ describe("extension lifecycle", () => {
     );
   });
 
+  it("truncates long model errors before sending", async () => {
+    (globalThis as Record<string, unknown>)[LOGIN_STATE_KEY] = {
+      credentials: { appId: "app", appSecret: "secret" },
+      allowedOpenid: "openid-u",
+    };
+    bot.startBot.mockReturnValue({ bot: {}, stop: bot.stop });
+    feedback.isQQRunActive.mockReturnValue(true);
+
+    const dir = await mkdtemp(join(tmpdir(), "pi-qq-index-model-error-"));
+    configureLogger("debug", dir);
+    const warnSpy = vi.spyOn(log, "warn").mockImplementation(() => {});
+    const infoSpy = vi.spyOn(log, "info").mockImplementation(() => {});
+
+    const { pi, handlers } = makePi();
+    extension(pi);
+    const ctx = makeCtx();
+    await handlers.get("session_start")!({ type: "session_start", reason: "startup" }, ctx);
+
+    const raw = "x".repeat(3700);
+    await handlers.get("message_end")!(
+      {
+        message: {
+          role: "assistant",
+          stopReason: "error",
+          errorMessage: raw,
+          content: [],
+        },
+      },
+      ctx,
+    );
+
+    expect(warnSpy).toHaveBeenCalledWith("pi", "model error truncated", {
+      originalLength: 3700,
+      sentLength: 501,
+      maxChars: 500,
+    });
+    const sendingReply = infoSpy.mock.calls.find(([scope, message]) => scope === "pi" && message === "sending reply");
+    expect(sendingReply).toBeDefined();
+    const fields = sendingReply?.[2] as { textLength: number; payloadLength: number };
+    expect(fields.textLength).toBeLessThan(raw.length);
+    expect(fields.textLength).toBeLessThanOrEqual(520);
+    expect(fields.payloadLength).toBeLessThanOrEqual(520);
+  });
+
   it("does not write logs when level is silent", async () => {
     const dir = await mkdtemp(join(tmpdir(), "pi-qq-index-log-"));
     configureLogger("silent", dir);

@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { chunkText, markdownToPlain, sendStreamReply, TEXT_CHUNK_LIMIT } from "../../src/qq/reply-sender";
+import { log } from "../../src/infra/file-logger";
+import { shortId } from "../../src/infra/short-id";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("markdownToPlain", () => {
   it("标题去 #", () => {
@@ -112,5 +118,26 @@ describe("sendStreamReply", () => {
     expect(calls.map((call) => call.content_raw as string).join("")).toBe("final answer");
     expect(calls.at(-1)?.input_state).toBe(10);
     expect(calls[0]?.msg_id).toBe("msg-last");
+  });
+
+  it("records the last reply under the outbound scope without content", async () => {
+    const debug = vi.spyOn(log, "debug").mockImplementation(() => {});
+    const bot = {
+      messageApi: {
+        async sendC2CStreamMessage() {
+          return { id: "stream-1" };
+        },
+      },
+      getCredentials: () => ({}),
+    };
+
+    await sendStreamReply(bot as never, "final answer", { openid: "openid-u", msgId: "msg-last" });
+
+    expect(debug).toHaveBeenCalledWith("outbound", "stream timing", {
+      phase: "last reply stream",
+      msgId: shortId("msg-last"),
+      textLength: "final answer".length,
+    });
+    expect(JSON.stringify(debug.mock.calls)).not.toContain("final answer");
   });
 });

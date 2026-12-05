@@ -19,6 +19,7 @@ export interface BudgetSnapshot {
   trackedMessages: number;
   streamBubbles: number;
   streamBubblesTotal: number;
+  streamMsgId: string | null;
 }
 
 export class ReplyBudget {
@@ -35,11 +36,12 @@ export class ReplyBudget {
   }
 
   observeInbound(openid: string, msgId: string, now = Date.now()): void {
-    if (this.last?.msgId !== msgId) {
-      this.streamMsgId = msgId;
-      this.streamBubbles = 0;
-    }
     this.last = { openid, msgId, arrivedAt: now };
+  }
+
+  resetStreamTarget(): void {
+    this.streamMsgId = undefined;
+    this.streamBubbles = 0;
   }
 
   get lastTarget(): { openid: string; msgId: string; arrivedAt: number } | undefined {
@@ -82,6 +84,7 @@ export class ReplyBudget {
         remaining: 0,
         streamBubbles: 0,
         streamBubblesTotal: this.streamBubblesTotal,
+        streamMsgId: null,
         ...stats,
       };
     }
@@ -94,8 +97,9 @@ export class ReplyBudget {
       limit: config.limit,
       ttlHours: config.ttlHours,
       remaining: this.limiter.checkLimit(this.last.msgId).remaining,
-      streamBubbles: this.streamMsgId === this.last.msgId ? this.streamBubbles : 0,
+      streamBubbles: this.streamMsgId ? this.streamBubbles : 0,
       streamBubblesTotal: this.streamBubblesTotal,
+      streamMsgId: this.streamMsgId ?? null,
       ...stats,
     };
   }

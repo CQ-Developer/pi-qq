@@ -1,0 +1,428 @@
+# pi-qq 流式可观测性与诊断修正计划
+
+> 状态：F1–F3 已实施；真实 QQ 验证与 F4/F5 待定
+> 依据：2026-12-02–04 运行日志（32,551 行 / 7.7 MiB，16 个 QQ run，4.70 小时活跃）
+> 日期：2026-12-04
+
+## 进度清单
+
+> 图例：✅ 已完成 · ⏳ 待执行/待验证 · ⬜ 未实施/未开始
+
+| 阶段                    | 状态      | 说明                                                             |
+| ----------------------- | --------- | ---------------------------------------------------------------- |
+| F1 空闲 `/last` 日志    | ✅ 已完成 | `sendStreamReply()` 改为 `outbound` scope，含测试                |
+| F2 模型错误截断         | ✅ 已完成 | 500 码点截断，记录原始长度，含测试                               |
+| F3 `streamBubbles` 诊断 | ✅ 已完成 | 活动流目标与最近入站分离，含测试                                 |
+| 文档与 CI               | ✅ 已完成 | `doc/todo.md`、`CHANGELOG.md`、lint/typecheck/test/format/pack   |
+| 真实 QQ 验证            | ⏳ 待执行 | 需在 `pi-qq-test` 环境验证 `/last`、长错误、steer + `/qq-budget` |
+| F4 主动 rotate          | ⬜ 未实施 | 按计划延后，独立实验                                             |
+| F5 `msg_seq` 探针       | ⬜ 未实施 | 仅调查，无复现不改分配器                                         |
+| 交付记录/发布           | ⬜ 未开始 | 待真实 QQ 验证后按发布流程执行                                   |
+
+## 1. 背景与判断
+
+本次日志验证了核心送达链路，未发现新的送达缺陷：
+
+- 16/16 run `delivered=true`
+- 2 次真实 `40034020` 均恢复并送达
+- 4 次 run 内网关重连（1.5–2.3 秒）无流错误、无送达损失
+- 0 次 `429/50002`，0 次 `40054005`
+- 0 次 `stream unavailable`、`DONE failed`、`bubble split failed`、`message handler rejected`
+
+需要处理的是可观测性、UX 和诊断准确性问题：
+
+| 现象                          | 证据                                                                              | 影响                               |
+| ----------------------------- | --------------------------------------------------------------------------------- | ---------------------------------- |
+| 空闲 `/last` 成功路径不可见   | 3 次空闲 `/last` 仅记录 inbound/command；但 `streamBubblesTotal` 每次都精确增加 1 | 无法从日志确认请求、响应、文本长度 |
+| 模型错误原样发送              | 1 次 `textLength=3700`、`payloadLength=3698` 的错误作为单条 QQ 消息发送           | 用户收到大段错误噪音               |
+| steer 后 `streamBubbles` 归零 | `52839e0a` 最终 `streamBubbles=0`，实际发送 238 个流                              | `/qq-budget` 估算和 run 诊断误导   |
+| `40034020` 可预测             | 两次均发生在 11–13 分钟静默 bash 之后，`lastFrameAgeMs=767.6s/699.4s`             | 恢复可用，但多一次失败帧和重放     |
+| `40054005` 成因未定位         | 本次 0 次；238 个气泡/5,275 次流请求未复用 `msg_seq`                              | 仍需长期观察                       |
+
+结论：**核心流式、恢复、重连逻辑不需要改**。本计划只做小范围日志、错误展示和诊断修正，不改 QQ 协议、流分片、`msg_seq` 语义或恢复策略。
+
+## 2. 范围
+
+### 2.1 本次要做
+
+| ID  | 项目                                    | 优先级 | 是否必须       |
+| --- | --------------------------------------- | ------ | -------------- |
+| F1  | 空闲 `/last` 增加 `outbound` 元数据日志 | P2     | 是             |
+| F2  | 模型错误文本截断到 500 字，记录原始长度 | P2     | 是             |
+| F3  | `streamBubbles` 按活动流目标报告        | P3     | 可选           |
+| F4  | 600 秒前主动 rotate 流                  | P3     | 可选，建议延后 |
+| F5  | `msg_seq` 分配诊断与 40054005 探针      | P3     | 仅调查         |
+
+### 2.2 不做
+
+- 不修改 `40034020`、`40034019`、`40054005` 的恢复语义。
+- 不修改 `msg_seq` 分配器的单调性、TTL、LRU 上限。
+- 不修改流分片、`MAX_FRAME_BYTES`、`replyType`、气泡策略。
+- 不在本计划中修复 479 秒网关断线；该问题由 SDK/网络处理，pi-qq 只保留现有重连状态报告。
+- 不引入新依赖。
+- 不做 `BubbleWriter`、`RunFeedback`、`index.ts` 的大结构拆分。
+
+## 3. 决策
+
+| #   | 问题                                  | 决策                                                                                         | 理由                                                 |
+| --- | ------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| D1  | 空闲 `/last` 的流式日志放哪个 scope？ | 改为 `outbound`，复用 `"stream timing"` 消息与 `phase: "last reply stream"`                  | `outbound` 登录后始终允许；不放开整个 `stream` scope |
+| D2  | 模型错误截断多少？                    | 500 个码点，末尾加 `…`；日志记录原始长度                                                     | 覆盖常见错误；避免代理对被截断                       |
+| D3  | `streamBubbles` 如何归属？            | 增加 `streamMsgId`，报告“活动流目标”；仅当没有活动流或与 `last.msgId` 相同时计算 `estimated` | steer 后两个目标不同，混算会误导                     |
+| D4  | 是否本次做主动 rotate？               | 不做；作为独立实验                                                                           | 恢复已可用；主动 rotate 会增加气泡和竞态             |
+| D5  | 是否为 40054005 改分配器？            | 不改；先加低量诊断/探针                                                                      | 本次未复现，盲改风险高                               |
+| D6  | todo 如何更新？                       | 删除 >1 小时项；限流项收窄；保留 40054005 项                                                 | 见第 6 节                                            |
+
+## 4. 修改明细
+
+### 4.1 F1：空闲 `/last` 增加 `outbound` 日志
+
+**状态**：已完成（2026-12-04）
+
+**文件**
+
+- `src/qq/reply-sender.ts`
+- `test/qq/reply-sender.test.ts`
+- `test/index.test.ts`
+
+**改动**
+
+`sendStreamReply()` 当前：
+
+```ts
+log.debug("stream", "stream timing", {
+  phase: "last reply stream",
+  msgId: shortId(target.msgId),
+  textLength: text.length,
+});
+```
+
+改为：
+
+```ts
+log.debug("outbound", "stream timing", {
+  phase: "last reply stream",
+  msgId: shortId(target.msgId),
+  textLength: text.length,
+});
+```
+
+保持字段不变，不记录完整文本。`outbound` 已由 `setLogGate` 在登录后允许；`stream` scope 继续只在 run 内允许。
+
+**测试**
+
+- `test/qq/reply-sender.test.ts`：用 `vi.spyOn(log, "debug")` 断言 `sendStreamReply` 调用 `("outbound", "stream timing", { phase: "last reply stream", msgId, textLength })`。
+- `test/index.test.ts`：复用现有 “logs outbound metadata outside a run but keeps stream logs gated” 场景，确认 `outbound` 记录出现，`stream` 仍被过滤。
+- 增加回归断言：日志不包含完整文本。
+
+**验收**
+
+- 空闲 `/last` 每次产生 1 条 `scope=outbound`、`phase=last reply stream` 记录。
+- 记录包含短 `msgId` 与 `textLength`，不包含正文。
+- `stream` scope 的空闲日志仍被过滤。
+
+### 4.2 F2：模型错误截断
+
+**状态**：已完成（2026-12-04）
+
+**文件**
+
+- `src/infra/display-format.ts`
+- `test/infra/display-format.test.ts`
+- `index.ts`
+- `src/infra/log-message-keys.ts`
+- `test/infra/log-message-keys.test.ts`
+- `test/index.test.ts`
+
+**改动**
+
+在 `src/infra/display-format.ts` 增加码点安全截断：
+
+```ts
+export function truncateDisplayText(text: string, maxChars: number): string {
+  if (maxChars <= 0) return "";
+  const points = Array.from(text);
+  return points.length <= maxChars ? text : `${points.slice(0, maxChars).join("")}…`;
+}
+```
+
+在 `index.ts` 的错误分支：
+
+```ts
+const MAX_MODEL_ERROR_CHARS = 500;
+// ...
+const raw = msg.errorMessage ?? t("status.unknown");
+const message = truncateDisplayText(raw, MAX_MODEL_ERROR_CHARS);
+if (message !== raw) {
+  log.warn("pi", "model error truncated", {
+    originalLength: Array.from(raw).length,
+    sentLength: Array.from(message).length,
+    maxChars: MAX_MODEL_ERROR_CHARS,
+  });
+}
+text = t("errors.model", { message });
+```
+
+在 `src/infra/log-message-keys.ts` 增加：
+
+```ts
+"model error truncated": "log.modelErrorTruncated",
+```
+
+不记录完整错误正文，避免把敏感或超长错误写入日志。完整错误仍可在 pi UI 中查看。
+
+**测试**
+
+- `test/infra/display-format.test.ts`：ASCII、中文、emoji（代理对）截断；短文本不变；`maxChars=0` 返回空串。
+- `test/index.test.ts`：构造 `stopReason: "error"`、`errorMessage` 为 3,700 字的消息，断言发送文本长度 ≤ 500 + 前缀 + `…`，并记录 `originalLength=3700`。
+- 短错误（如 116 字）不产生截断日志。
+
+**验收**
+
+- 3,698 字的错误 payload 不再原样进入 QQ。
+- 日志保留 `originalLength`，便于排查。
+- 不改变 `errors.model` 的本地化文案。
+
+### 4.3 F3：`streamBubbles` 按活动流目标报告（可选）
+
+**状态**：已完成（2026-12-04）
+
+**文件**
+
+- `src/quota/reply-quota.ts`
+- `src/quota/reply-quota-report.ts`
+- `src/infra/i18n.ts`
+- `index.ts`（在 `stopIfRunning()` 中调用 `resetStreamTarget()`）
+- `test/quota/reply-quota.test.ts`
+- `test/quota/reply-quota-report.test.ts`
+
+**问题**
+
+`52839e0a` 在 15:53 收到 steer 后，`budget.last` 切到 `7c6238de`；活动流仍属于 `52839e0a`。最终 `runEnded` 显示 `streamBubbles=0`，`streamBubblesTotal=629` 正确，但活动 run 的气泡数不可见。
+
+**改动**
+
+- `BudgetSnapshot` 增加 `streamMsgId: string | null`。
+- `observeInbound()` 不再重置 `streamMsgId` / `streamBubbles`，只更新 `last`；气泡归属由 `noteStreamBubble()` 在切到新目标时重置，避免 steer 把活动 run 的计数清零。
+- 增加 `resetStreamTarget()`，在 `stopIfRunning()` / session 切换时清空活动流计数，避免跨 session 残留。
+- `snapshot()` 返回活动流目标的气泡数：
+
+```ts
+streamMsgId: this.streamMsgId ?? null,
+streamBubbles: this.streamMsgId ? this.streamBubbles : 0,
+```
+
+- `reply-quota-report.ts`：
+  - 将现有 `diagnostics.budget.streamBubbles` 行改为“活动流：{msgId} / {count} 个气泡”；无活动流时显示 `—`。
+  - `estimated` 仅当没有活动流，或 `streamMsgId === last.msgId` 时计算；否则显示 `—`（目标不同）。
+  - 更新英文/中文 i18n 键。
+- 保留 `streamBubblesTotal` 的跨 msgId 累计语义。
+
+**测试**
+
+- `test/quota/reply-quota.test.ts`：`observeInbound("msg-stream")` → 2 个 bubble → `observeInbound("msg-next")`，断言 `streamMsgId="msg-stream"`、`streamBubbles=2`；`remaining` 仍按 `msg-next`；调用 `resetStreamTarget()` 后活动计数清空。
+- `test/quota/reply-quota-report.test.ts`：新增 `streamMsgId !== last.msgId` 场景，断言活动流行存在、`estimated` 为 `—`；新增无活动流场景，`estimated` 仍按最近入站计算。
+- 更新现有 `BudgetSnapshot` fixture。
+
+**验收**
+
+- steer 后 `/qq-budget` 能看到活动流 `msgId` 和真实气泡数。
+- 不再用不同 msgId 的 `remaining - streamBubbles` 计算估算值。
+- 不影响任何发送逻辑。
+
+### 4.4 F4：600 秒前主动 rotate（可选，建议延后）
+
+**现状**
+
+两次 `40034020` 都发生在长工具静默后：流从工具开始保持打开，超过约 600 秒，工具结果帧才失败。恢复已能送达，但多一次 400 和 buffer 重放。
+
+**可选方案**
+
+- 在 `BubbleWriter` 或 `AppendStream` 增加 `MAX_STREAM_AGE_MS = 570_000`。
+- 计时器到点时入队 `rotateStream("age")`：flush、done、释放当前流；下一次 append 自动新建流。
+- 在 `dispose()`、正常 rotate、run 结束时清理计时器。
+- 使用 fake timers 测试：570 秒前不 rotate；到点 rotate；rotate 失败走现有 `handleStreamError`；不丢 buffer。
+
+**风险**
+
+- 长工具期间多一个气泡，`replyType: full` 的消息数增加。
+- 计时器与 `append` / `rotateStream` 的队列竞态需要覆盖测试。
+- 不是送达正确性的必要条件。
+
+**决策**：本计划不实施；等 F1–F3 稳定后单独实验，或在 `doc/todo.md` 保留为优化项。
+
+### 4.5 F5：`msg_seq` 诊断与 40054005 探针（仅调查）
+
+**现状**
+
+本次 0 次 `40054005`；238 个气泡、5,275 次流请求未复用 `msg_seq`。这说明高气泡数和长 `msg_id` 不是充分原因，但根因仍未定位。
+
+**低量诊断**
+
+- `AppendStream` 首次分配 `msg_seq` 时，通过 `onDebug` 记录一次：
+
+```text
+msg seq allocated: msgId=<short> seq=<n> index=<n>
+```
+
+- `sendWithMsgSeq` 为文本/媒体/诊断发送分配 `msg_seq` 时，在 `outbound` scope 记录 `msgId`、`seq`（不记录正文）。
+- 该日志只在 debug 级别，预计每条流/每次文本发送 1 行；如担心 volume，可只在 `seq === 0` 或检测到 seq 回退时记录。
+
+**探针**
+
+- 不新增生产命令。使用 `pi-qq-test` 的临时扩展注入一次重复 `msg_seq`，验证 `40054005` 恢复：新流、新 `msg_seq`、`index=0`、buffer 重放、最终 `delivered=true`。
+- 若探针发现恢复缺口，再单独提修复。
+
+**不改分配器**
+
+在复现前不修改 `allocateMsgSeq` 的 TTL、LRU、单调性；避免引入新的回归。
+
+**验收**
+
+- 下次出现 `40054005` 时，日志能看出：seq 是否从 0 重新开始、是否被 TTL/LRU 淘汰、是否来自不同发送路径。
+- 无生产行为变化。
+
+## 5. 测试与验证
+
+### 5.1 单元/集成测试
+
+| 变更 | 测试文件                                                                                         |
+| ---- | ------------------------------------------------------------------------------------------------ |
+| F1   | `test/qq/reply-sender.test.ts`、`test/index.test.ts`                                             |
+| F2   | `test/infra/display-format.test.ts`、`test/infra/log-message-keys.test.ts`、`test/index.test.ts` |
+| F3   | `test/quota/reply-quota.test.ts`、`test/quota/reply-quota-report.test.ts`                        |
+| F4   | `test/relay/bubble-writer.test.ts`、`test/relay/stream-session.test.ts`（如实施）                |
+| F5   | `test/relay/msg-seq.test.ts`、`test/relay/stream-session.test.ts`（诊断断言）                    |
+
+### 5.2 CI
+
+```bash
+npm run lint
+npm run typecheck
+npm test
+npm run format:check
+npm pack --dry-run
+```
+
+### 5.3 真实 QQ 验证
+
+1. **空闲 `/last`**：发送 `/last`，确认用户收到最近一次完成文本；日志出现 1 条 `outbound` / `phase=last reply stream`，含 `msgId` 和 `textLength`。
+2. **模型错误**：用测试探针触发 `stopReason=error` + 长 `errorMessage`，确认 QQ 收到截断文本，日志有 `originalLength`。
+3. **steer + `/qq-budget`**：run 中发送 steer，再执行 `/qq-budget`，确认“活动流”显示原 run 的 `msg_id` 和气泡数；`estimated` 不误算。
+4. **回归**：长工具 >10 分钟，确认 `40034020` 恢复仍 `delivered=true`（不改恢复逻辑）。
+5. **日志量**：对比修改前后 `/last` 与流式日志行数，确认没有明显膨胀。
+
+## 6. 文档与发布
+
+### 6.1 `doc/todo.md`
+
+建议改为：
+
+```md
+# TODO
+
+> 只记录未完成项目；已完成项目直接删除，不使用勾选状态。
+
+## 1. 流式消息与网络的长期观察
+
+> 状态：持续观察
+> 更新：2026-12-04
+
+- `429/50002` 限流下的流式重试与送达（真实日志尚未触发；`40034020` 的长工具静默和重连恢复已验证送达）。
+- `40054005`（消息被去重）的成因。2.1.0 日志 0 次；同一 `msg_id` 238 个气泡、5,275 次流请求未复用 `msg_seq`。剩余怀疑：进程重启/分配器重置、重复 bot 实例、失败帧重试。
+```
+
+删除“1 小时以上的 `msg_id`”项；`40034020` 项收窄为限流；保留 `40054005`。
+
+### 6.2 `CHANGELOG.md`
+
+下一版本增加：
+
+- Fixed：模型错误文本截断，避免超长错误原样发送到 QQ。
+- Changed：空闲 `/last` 的流式回复记录 `outbound` 元数据；`/qq-budget` 区分最近入站与活动流目标。
+- 注：不涉及 QQ 协议、流分片或恢复语义。
+
+### 6.3 交付记录
+
+实现并完成真实 QQ 验证后，按现有格式新增 `doc/archive/delivery.<next>.md`，记录：
+
+- 本次 78.0 分钟 `msg_id` / 49 个 60 分钟后新流的验证；
+- 两次 `40034020` 恢复与重连数据；
+- 0 次 `40054005` 的观察；
+- F1–F3 的真实验证结果。
+
+### 6.4 发布
+
+按 `AGENTS.md` 的发布流程：更新版本、`CHANGELOG.md`、打 `v*` tag，由 GitHub Actions 完成 lint/test/typecheck/format/pack、npm 发布和 GitHub Release。不要手工 `npm publish`。
+
+## 7. 风险与回滚
+
+| 风险                              | 影响                                       | 处理                                               |
+| --------------------------------- | ------------------------------------------ | -------------------------------------------------- |
+| F1 暴露 `msgId`/长度到 `outbound` | 低；这些字段已在 `outbound` 文本日志中出现 | 只记录短 `msgId` 和长度，不记录正文                |
+| F2 截断隐藏完整错误               | 用户看不到完整 provider 错误               | 日志记录原始长度；完整错误保留在 pi UI；不记录正文 |
+| F3 诊断输出变化                   | `/qq-budget` 文案和测试变化                | 更新中英文 i18n 与报告测试；不影响发送             |
+| F4 计时器竞态                     | 可能多气泡或与 append 冲突                 | 本计划不实施；单独实验并加 fake timer 测试         |
+| F5 日志量增加                     | debug 日志略增                             | 只在 debug；可限制为 `seq===0` 或异常回退          |
+| 真实 QQ 环境差异                  | 某些账号/客户端行为不同                    | 以本次日志为基线，保留 `doc/todo.md` 的长期观察项  |
+
+回滚：F1–F3 相互独立，可单独 revert；均不改变送达路径。
+
+## 8. 实施顺序
+
+> 符号：✅ 已完成 · ⏳ 待执行/待验证 · ⬜ 未实施/未开始
+
+- ✅ F1：`sendStreamReply` 日志 scope + 测试
+- ✅ F2：`truncateDisplayText` + `index.ts` 截断 + 测试
+- ✅ F3（可选）：`BudgetSnapshot.streamMsgId` + 报告 + 测试
+- ✅ 更新 `doc/todo.md`、`CHANGELOG.md`
+- ✅ `npm run lint` / `typecheck` / `test` / `format:check` / `pack --dry-run`
+- ⏳ 真实 QQ 验证 F1–F3
+- ⬜ 视需要决定 F4（主动 rotate）是否单独实施
+- ⬜ 视需要执行 F5 探针；无复现则不修改分配器
+- ⬜ 新增交付记录并按发布流程打 tag
+
+## 9. 实施记录
+
+### 2026-12-04 F1
+
+- 改动：`src/qq/reply-sender.ts` 的 `sendStreamReply()` 日志 scope 从 `stream` 改为 `outbound`；字段保持不变。
+- 测试：`test/qq/reply-sender.test.ts` 新增 outbound 记录与“不记录正文”断言。
+- 验证：`npx vitest run test/qq/reply-sender.test.ts` 通过（22 tests）。
+
+### 2026-12-04 F2
+
+- 改动：
+  - `src/infra/display-format.ts` 新增 `truncateDisplayText()`（码点安全）。
+  - `index.ts` 的模型错误分支截断到 500 码点，并记录 `originalLength` / `sentLength` / `maxChars`。
+  - `src/infra/log-message-keys.ts` 新增 `log.modelErrorTruncated`。
+- 测试：
+  - `test/infra/display-format.test.ts` 覆盖 ASCII、中文、emoji 代理对和空上限。
+  - `test/infra/log-message-keys.test.ts` 覆盖新日志键。
+  - `test/index.test.ts` 覆盖 3,700 字错误截断、日志字段和发送长度上限。
+- 验证：`npx vitest run test/infra/display-format.test.ts test/infra/log-message-keys.test.ts test/index.test.ts` 通过（26 tests）。
+
+### 2026-12-04 F3
+
+- 改动：
+  - `src/quota/reply-quota.ts`：`BudgetSnapshot` 增加 `streamMsgId`；`observeInbound()` 不再重置活动流计数；新增 `resetStreamTarget()`；`snapshot()` 返回活动流目标字段。
+  - `src/quota/reply-quota-report.ts`：活动流行显示 `msgId + 气泡数`；仅当没有活动流或活动流与最近入站是同一 `msgId` 时计算 `estimated`。
+  - `src/infra/i18n.ts`：更新中英文 `diagnostics.budget.streamBubbles`，新增 `streamBubblesNone`。
+  - `index.ts`：`stopIfRunning()` 调用 `budget.resetStreamTarget()`。
+- 测试：
+  - `test/quota/reply-quota.test.ts` 覆盖 steer 后活动流保留、切换目标、`resetStreamTarget()`。
+  - `test/quota/reply-quota-report.test.ts` 覆盖活动流与最近入站不同时 `estimated` 为 `—`，以及无活动流时仍按最近入站计算。
+- 验证：`npx vitest run test/quota/reply-quota.test.ts test/quota/reply-quota-report.test.ts` 通过（12 tests）；`npm test` 全量通过（27 files / 287 tests）。
+
+### 2026-12-04 文档与 CI
+
+- 更新 `doc/todo.md`：删除“1 小时以上 `msg_id`”项；`40034020` 收窄为限流项；补充 `40054005` 证据。
+- 更新 `CHANGELOG.md`：新增 `[Unreleased]`，记录 F1–F3 的 Fixed/Changed 条目。
+- 验证：
+  - `npm run lint` 通过
+  - `npm run typecheck` 通过
+  - `npm test` 通过（27 files / 287 tests）
+  - `npm run format:check` 通过
+  - `npm pack --dry-run` 通过（54 files）
+- F4（主动 rotate）与 F5（`msg_seq` 探针）按计划未实施；保留为后续实验/调查。
+- 真实 QQ 验证尚未执行；需在 `pi-qq-test` 环境验证空闲 `/last`、长模型错误探针和 steer + `/qq-budget`。

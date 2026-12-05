@@ -57,18 +57,39 @@ describe("ReplyBudget", () => {
     expect(budget.snapshot(t0 + 6 * 60_000).fresh).toBe(false);
   });
 
-  it("流式气泡计数按 msgId 归属，总数跨 msgId 累计", () => {
+  it("流式气泡计数按活动流目标归属，总数跨 msgId 累计", () => {
     const budget = new ReplyBudget();
     budget.observeInbound("openid-U", "msg-stream", t0);
     budget.noteStreamBubble("msg-stream");
     budget.noteStreamBubble("msg-stream");
     const current = budget.snapshot(t0);
     expect(current.streamBubbles).toBe(2);
+    expect(current.streamMsgId).toBe("msg-stream");
     expect(current.streamBubblesTotal).toBe(2);
 
     budget.observeInbound("openid-U", "msg-next", t0);
     const next = budget.snapshot(t0);
-    expect(next.streamBubbles).toBe(0);
+    expect(next.streamBubbles).toBe(2);
+    expect(next.streamMsgId).toBe("msg-stream");
     expect(next.streamBubblesTotal).toBe(2);
+    expect(next.remaining).toBe(4);
+
+    budget.noteStreamBubble("msg-next");
+    const switched = budget.snapshot(t0);
+    expect(switched.streamBubbles).toBe(1);
+    expect(switched.streamMsgId).toBe("msg-next");
+    expect(switched.streamBubblesTotal).toBe(3);
+  });
+
+  it("resetStreamTarget 清空活动流计数但保留总数", () => {
+    const budget = new ReplyBudget();
+    budget.observeInbound("openid-U", "msg-a", t0);
+    budget.noteStreamBubble("msg-a");
+    budget.resetStreamTarget();
+
+    const snapshot = budget.snapshot(t0);
+    expect(snapshot.streamMsgId).toBeNull();
+    expect(snapshot.streamBubbles).toBe(0);
+    expect(snapshot.streamBubblesTotal).toBe(1);
   });
 });

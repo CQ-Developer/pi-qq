@@ -99,7 +99,7 @@ export async function sendStreamReply(
   target: StreamTarget,
   budget?: ReplyBudget,
 ): Promise<void> {
-  log.debug("stream", "stream timing", {
+  log.debug("outbound", "stream timing", {
     phase: "last reply stream",
     msgId: shortId(target.msgId),
     textLength: text.length,

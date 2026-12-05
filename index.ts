@@ -19,6 +19,7 @@ import {
   setLogGate,
 } from "./src/infra/file-logger";
 import { configureI18n, t } from "./src/infra/i18n";
+import { truncateDisplayText } from "./src/infra/display-format";
 import { getPowerStatus } from "./src/infra/power-status";
 import { formatStatusReport } from "./src/qq/status-report";
 import { pruneSessionUploads, pruneUploadIndex, sessionUploadDir } from "./src/attachments/file-attachments";
@@ -30,6 +31,7 @@ interface LoginState {
 }
 
 const LOGIN_STATE_KEY = "__piQQLoginState";
+const MAX_MODEL_ERROR_CHARS = 500;
 type GlobalWithLogin = typeof globalThis & { [LOGIN_STATE_KEY]?: LoginState };
 
 function getLoginState(): LoginState | undefined {
@@ -188,6 +190,7 @@ export default function (pi: ExtensionAPI) {
     stateDetail = undefined;
     sessionCtx = undefined;
     runFeedback.dispose();
+    budget.resetStreamTarget();
     clearToolUpdateStats();
     stopEventLoopMonitor();
   };
@@ -403,7 +406,16 @@ export default function (pi: ExtensionAPI) {
 
     let text: string;
     if (isError) {
-      text = t("errors.model", { message: msg.errorMessage ?? t("status.unknown") });
+      const raw = msg.errorMessage ?? t("status.unknown");
+      const message = truncateDisplayText(raw, MAX_MODEL_ERROR_CHARS);
+      if (message !== raw) {
+        log.warn("pi", "model error truncated", {
+          originalLength: Array.from(raw).length,
+          sentLength: Array.from(message).length,
+          maxChars: MAX_MODEL_ERROR_CHARS,
+        });
+      }
+      text = t("errors.model", { message });
     } else {
       text = msg.content
         .filter((b) => b.type === "text")

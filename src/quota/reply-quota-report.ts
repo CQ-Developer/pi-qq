@@ -18,7 +18,8 @@ export function formatBudgetStatus(
   now = Date.now(),
 ): string[] {
   const ageSec = last ? Math.max(0, Math.floor((now - last.arrivedAt) / 1000)) : null;
-  const estimated = snapshot.hasTarget ? Math.max(0, snapshot.remaining - snapshot.streamBubbles) : null;
+  const sameTarget = last !== undefined && (snapshot.streamMsgId === null || snapshot.streamMsgId === last.msgId);
+  const estimated = snapshot.hasTarget && sameTarget ? Math.max(0, snapshot.remaining - snapshot.streamBubbles) : null;
 
   const lastLine = last
     ? t("diagnostics.budget.lastInbound", {
@@ -37,6 +38,13 @@ export function formatBudgetStatus(
       ? t("diagnostics.budget.estimatedNone")
       : t("diagnostics.budget.estimated", { remaining: estimated });
 
+  const streamLine = snapshot.streamMsgId
+    ? t("diagnostics.budget.streamBubbles", {
+        msgId: shortId(snapshot.streamMsgId),
+        count: snapshot.streamBubbles,
+      })
+    : t("diagnostics.budget.streamBubblesNone");
+
   const windowLine = snapshot.hasTarget
     ? t("diagnostics.budget.window", {
         window: snapshot.fresh ? t("diagnostics.budget.valid") : t("diagnostics.budget.expired"),
@@ -48,7 +56,7 @@ export function formatBudgetStatus(
     t("diagnostics.budget.limit", { limit: snapshot.limit, hours: snapshot.ttlHours }),
     lastLine,
     remainingLine,
-    t("diagnostics.budget.streamBubbles", { count: snapshot.streamBubbles }),
+    streamLine,
     estimatedLine,
     windowLine,
     t("diagnostics.budget.recorded", {
