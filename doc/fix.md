@@ -8,16 +8,16 @@
 
 > 图例：✅ 已完成 · ⏳ 待执行/待验证 · ⬜ 未实施/未开始
 
-| 阶段                    | 状态      | 说明                                                             |
-| ----------------------- | --------- | ---------------------------------------------------------------- |
-| F1 空闲 `/last` 日志    | ✅ 已完成 | `sendStreamReply()` 改为 `outbound` scope，含测试                |
-| F2 模型错误截断         | ✅ 已完成 | 500 码点截断，记录原始长度，含测试                               |
-| F3 `streamBubbles` 诊断 | ✅ 已完成 | 活动流目标与最近入站分离，含测试                                 |
-| 文档与 CI               | ✅ 已完成 | `doc/todo.md`、`CHANGELOG.md`、lint/typecheck/test/format/pack   |
-| 真实 QQ 验证            | ⏳ 待执行 | 需在 `pi-qq-test` 环境验证 `/last`、长错误、steer + `/qq-budget` |
-| F4 主动 rotate          | ⬜ 未实施 | 按计划延后，独立实验                                             |
-| F5 `msg_seq` 探针       | ⬜ 未实施 | 仅调查，无复现不改分配器                                         |
-| 交付记录/发布           | ⬜ 未开始 | 待真实 QQ 验证后按发布流程执行                                   |
+| 阶段                    | 状态      | 说明                                                                  |
+| ----------------------- | --------- | --------------------------------------------------------------------- |
+| F1 空闲 `/last` 日志    | ✅ 已完成 | `sendStreamReply()` 改为 `outbound` scope，含测试                     |
+| F2 模型错误截断         | ✅ 已完成 | 500 码点截断，记录原始长度，含测试                                    |
+| F3 `streamBubbles` 诊断 | ✅ 已完成 | 活动流目标与最近入站分离，含测试                                      |
+| 文档与 CI               | ✅ 已完成 | `doc/todo.md`、`CHANGELOG.md`、lint/typecheck/test/format/pack        |
+| 真实 QQ 验证            | ⏳ 待执行 | 需在 `pi-qq-test` 环境验证 `/last`、长错误、steer + `/qq-test-budget` |
+| F4 主动 rotate          | ⬜ 未实施 | 按计划延后，独立实验                                                  |
+| F5 `msg_seq` 探针       | ⬜ 未实施 | 仅调查，无复现不改分配器                                              |
+| 交付记录/发布           | ⬜ 未开始 | 待真实 QQ 验证后按发布流程执行                                        |
 
 ## 1. 背景与判断
 
@@ -31,13 +31,13 @@
 
 需要处理的是可观测性、UX 和诊断准确性问题：
 
-| 现象                          | 证据                                                                              | 影响                               |
-| ----------------------------- | --------------------------------------------------------------------------------- | ---------------------------------- |
-| 空闲 `/last` 成功路径不可见   | 3 次空闲 `/last` 仅记录 inbound/command；但 `streamBubblesTotal` 每次都精确增加 1 | 无法从日志确认请求、响应、文本长度 |
-| 模型错误原样发送              | 1 次 `textLength=3700`、`payloadLength=3698` 的错误作为单条 QQ 消息发送           | 用户收到大段错误噪音               |
-| steer 后 `streamBubbles` 归零 | `52839e0a` 最终 `streamBubbles=0`，实际发送 238 个流                              | `/qq-budget` 估算和 run 诊断误导   |
-| `40034020` 可预测             | 两次均发生在 11–13 分钟静默 bash 之后，`lastFrameAgeMs=767.6s/699.4s`             | 恢复可用，但多一次失败帧和重放     |
-| `40054005` 成因未定位         | 本次 0 次；238 个气泡/5,275 次流请求未复用 `msg_seq`                              | 仍需长期观察                       |
+| 现象                          | 证据                                                                              | 影响                                  |
+| ----------------------------- | --------------------------------------------------------------------------------- | ------------------------------------- |
+| 空闲 `/last` 成功路径不可见   | 3 次空闲 `/last` 仅记录 inbound/command；但 `streamBubblesTotal` 每次都精确增加 1 | 无法从日志确认请求、响应、文本长度    |
+| 模型错误原样发送              | 1 次 `textLength=3700`、`payloadLength=3698` 的错误作为单条 QQ 消息发送           | 用户收到大段错误噪音                  |
+| steer 后 `streamBubbles` 归零 | `52839e0a` 最终 `streamBubbles=0`，实际发送 238 个流                              | `/qq-test-budget` 估算和 run 诊断误导 |
+| `40034020` 可预测             | 两次均发生在 11–13 分钟静默 bash 之后，`lastFrameAgeMs=767.6s/699.4s`             | 恢复可用，但多一次失败帧和重放        |
+| `40054005` 成因未定位         | 本次 0 次；238 个气泡/5,275 次流请求未复用 `msg_seq`                              | 仍需长期观察                          |
 
 结论：**核心流式、恢复、重连逻辑不需要改**。本计划只做小范围日志、错误展示和诊断修正，不改 QQ 协议、流分片、`msg_seq` 语义或恢复策略。
 
@@ -226,7 +226,7 @@ streamBubbles: this.streamMsgId ? this.streamBubbles : 0,
 
 **验收**
 
-- steer 后 `/qq-budget` 能看到活动流 `msgId` 和真实气泡数。
+- steer 后 `/qq-test-budget` 能看到活动流 `msgId` 和真实气泡数。
 - 不再用不同 msgId 的 `remaining - streamBubbles` 计算估算值。
 - 不影响任何发送逻辑。
 
@@ -308,7 +308,7 @@ npm pack --dry-run
 
 1. **空闲 `/last`**：发送 `/last`，确认用户收到最近一次完成文本；日志出现 1 条 `outbound` / `phase=last reply stream`，含 `msgId` 和 `textLength`。
 2. **模型错误**：用测试探针触发 `stopReason=error` + 长 `errorMessage`，确认 QQ 收到截断文本，日志有 `originalLength`。
-3. **steer + `/qq-budget`**：run 中发送 steer，再执行 `/qq-budget`，确认“活动流”显示原 run 的 `msg_id` 和气泡数；`estimated` 不误算。
+3. **steer + `/qq-test-budget`**：run 中发送 steer，再执行 `/qq-test-budget`，确认“活动流”显示原 run 的 `msg_id` 和气泡数；`estimated` 不误算。
 4. **回归**：长工具 >10 分钟，确认 `40034020` 恢复仍 `delivered=true`（不改恢复逻辑）。
 5. **日志量**：对比修改前后 `/last` 与流式日志行数，确认没有明显膨胀。
 
@@ -339,7 +339,7 @@ npm pack --dry-run
 下一版本增加：
 
 - Fixed：模型错误文本截断，避免超长错误原样发送到 QQ。
-- Changed：空闲 `/last` 的流式回复记录 `outbound` 元数据；`/qq-budget` 区分最近入站与活动流目标。
+- Changed：空闲 `/last` 的流式回复记录 `outbound` 元数据；`/qq-test-budget` 区分最近入站与活动流目标。
 - 注：不涉及 QQ 协议、流分片或恢复语义。
 
 ### 6.3 交付记录
@@ -361,7 +361,7 @@ npm pack --dry-run
 | --------------------------------- | ------------------------------------------ | -------------------------------------------------- |
 | F1 暴露 `msgId`/长度到 `outbound` | 低；这些字段已在 `outbound` 文本日志中出现 | 只记录短 `msgId` 和长度，不记录正文                |
 | F2 截断隐藏完整错误               | 用户看不到完整 provider 错误               | 日志记录原始长度；完整错误保留在 pi UI；不记录正文 |
-| F3 诊断输出变化                   | `/qq-budget` 文案和测试变化                | 更新中英文 i18n 与报告测试；不影响发送             |
+| F3 诊断输出变化                   | `/qq-test-budget` 文案和测试变化           | 更新中英文 i18n 与报告测试；不影响发送             |
 | F4 计时器竞态                     | 可能多气泡或与 append 冲突                 | 本计划不实施；单独实验并加 fake timer 测试         |
 | F5 日志量增加                     | debug 日志略增                             | 只在 debug；可限制为 `seq===0` 或异常回退          |
 | 真实 QQ 环境差异                  | 某些账号/客户端行为不同                    | 以本次日志为基线，保留 `doc/todo.md` 的长期观察项  |
@@ -425,4 +425,4 @@ npm pack --dry-run
   - `npm run format:check` 通过
   - `npm pack --dry-run` 通过（54 files）
 - F4（主动 rotate）与 F5（`msg_seq` 探针）按计划未实施；保留为后续实验/调查。
-- 真实 QQ 验证尚未执行；需在 `pi-qq-test` 环境验证空闲 `/last`、长模型错误探针和 steer + `/qq-budget`。
+- 真实 QQ 验证尚未执行；需在 `pi-qq-test` 环境验证空闲 `/last`、长模型错误探针和 steer + `/qq-test-budget`。
