@@ -1,6 +1,6 @@
 # pi-qq 流式可观测性与诊断修正计划
 
-> 状态：F1–F4 已实施并验证；F5 待定；2.1.1 已发布；F4 待发 2.2.0
+> 状态：F1–F4 已实施并验证；F5 实验环境已建，待运行；2.1.1 已发布；F4 待发 2.2.0
 > 依据：2026-12-02–04 运行日志（32,551 行 / 7.7 MiB，16 个 QQ run，4.70 小时活跃）
 > 日期：2026-12-05
 
@@ -16,7 +16,7 @@
 | 文档与 CI               | ✅ 已完成 | `doc/todo.md`、`CHANGELOG.md`、lint/typecheck/test/format/pack         |
 | 真实 QQ 验证            | ✅ 通过   | F1/F3、F4 真实验证通过；F2 由单测覆盖，未跑真实长错误探针              |
 | F4 主动 rotate          | ✅ 已完成 | 570s 自动 rotate；工具结果重发 header；单测 + 真实 QQ 通过             |
-| F5 `msg_seq` 探针       | ⬜ 未实施 | 仅调查，无复现不改分配器                                               |
+| F5 `msg_seq` 探针       | ⏳ 待运行 | `pi-qq-test/.pi/extensions/seq-probe.ts` 已建；待真实 QQ 运行          |
 | 交付记录/发布           | ✅ 已完成 | `delivery.2.1.1.md` 已发布；`v2.1.1` tag、npm、GitHub Release 均已创建 |
 
 ## 1. 背景与判断
@@ -284,6 +284,14 @@ msg seq allocated: msgId=<short> seq=<n> index=<n>
 - 不新增生产命令。使用 `pi-qq-test` 的临时扩展注入一次重复 `msg_seq`，验证 `40054005` 恢复：新流、新 `msg_seq`、`index=0`、buffer 重放、最终 `delivered=true`。
 - 若探针发现恢复缺口，再单独提修复。
 
+**实验环境（2026-12-05）**
+
+- `pi-qq-test/.pi/extensions/seq-probe.ts` 已创建，patch `MessageApi.prototype.sendC2CStreamMessage`：捕获首帧 `msg_seq`，在下一个同 `msg_id` 的新流上复用该 seq。
+- 使用说明：`pi-qq-test/SEQ-PROBE.md`；日志：`pi-qq-test/.pi/pi-qq/seq-probe.log`。
+- 启动：`pi -e ~/project/mine/pi-qq -e .pi/extensions/seq-probe.ts`；TUI 执行 `/seq-probe arm`，QQ 发送会产生至少两个流气泡的任务。
+- 预期日志：`captured` → `injecting` → `duplicate-rejected`（40054005）→ `post-injection-frame`（新 seq、index=0、无 stream_msg_id）→ 恢复送达。
+- 该实验验证恢复路径和真实 QQ 的去重行为，不证明历史故障的唯一根因。
+
 **不改分配器**
 
 在复现前不修改 `allocateMsgSeq` 的 TTL、LRU、单调性；避免引入新的回归。
@@ -392,7 +400,7 @@ npm pack --dry-run
 - ✅ 真实 QQ 验证 F1–F3（F2 仅单测）
 - ✅ F4（可选）：570s 主动 rotate + 工具头重发
 - ✅ F4 真实 QQ 验证（`/reload` + `sleep 620`）
-- ⬜ 视需要执行 F5 探针；无复现则不修改分配器
+- ⏳ F5 实验环境已建（`pi-qq-test/.pi/extensions/seq-probe.ts`），待运行探针
 - ✅ 新增交付记录 `doc/archive/delivery.2.1.1.md`
 - ✅ 打 `v2.1.1` tag 并推送，由 GitHub Actions 发布
 
@@ -478,3 +486,11 @@ npm pack --dry-run
 - 验证：`npm test` 通过（27 files / 290 tests）；lint、typecheck、format:check 通过。
 - 真实 QQ：`/reload` 后执行 `sleep 620`，QQ 侧看到结果以 `## 💻 bash` 开头并收到 `DONE`，未观察到 `40034020`。
 - 发布状态：F4 在 2.1.1 之后，当前位于 `CHANGELOG.md` 的 `[Unreleased]`；版本号仍为 `2.1.1`，建议作为 2.2.0 发布。
+
+### 2026-12-05 F5 实验环境
+
+- 创建 `pi-qq-test/.pi/extensions/seq-probe.ts`：patch `MessageApi.prototype.sendC2CStreamMessage`，捕获首帧 `msg_seq`，在下一个同 `msg_id` 的新流复用该 seq。
+- 创建 `pi-qq-test/SEQ-PROBE.md`：启动、`/seq-probe arm`、任务示例、日志判读和停止步骤。
+- 探针日志写入 `pi-qq-test/.pi/pi-qq/seq-probe.log`，只记录短哈希 ID 和请求元数据。
+- 预期验证：`40054005` 真实拒绝 → 新流 / 新 `msg_seq` / `index=0` / buffer 重放 → 恢复送达。
+- 状态：环境已建，待真实 QQ 运行；不改生产代码和分配器。
