@@ -16,6 +16,8 @@ const SLOW_FRAME_MS = 1000;
 // split frames larger than roughly 4k and then requires every shard to end at
 // a newline; 3500 bytes leaves room for that limit and for multi-byte text.
 export const MAX_FRAME_BYTES = 3500;
+// Rotate before the platform's ~600 s stream lifetime is exhausted.
+export const MAX_STREAM_AGE_MS = 570_000;
 
 export interface AppendStreamCheckpoint {
   msgSeq?: number;
@@ -35,10 +37,12 @@ export interface AppendStreamFrameInfo {
 interface AppendStreamOptions {
   throttleMs?: number;
   retryBaseMs?: number;
+  maxAgeMs?: number;
   resume?: AppendStreamCheckpoint;
   onError?: (err: Error) => void;
   onDebug?: (message: string) => void;
   onFrameError?: (err: unknown, info: AppendStreamFrameInfo) => void;
+  onAge?: () => void;
 }
 
 export class AppendStream {
@@ -48,6 +52,7 @@ export class AppendStream {
   private doneSent = false;
   private buffer = "";
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private ageTimer: ReturnType<typeof setTimeout> | null = null;
   private flushing = false;
   private lastFlushAt = 0;
 
@@ -64,6 +69,7 @@ export class AppendStream {
       this.index = resume.index;
       this.streamMsgId = resume.streamMsgId;
       this.buffer = resume.buffer ?? "";
+      if (this.streamMsgId) this.startAgeTimer();
     }
   }
 
@@ -116,6 +122,7 @@ export class AppendStream {
   async done(): Promise<void> {
     if (this.doneSent) return;
     this.clearFlushTimer();
+    this.clearAgeTimer();
     while (this.flushing) {
       await new Promise((r) => setTimeout(r, 20));
     }
@@ -131,6 +138,7 @@ export class AppendStream {
 
   dispose(): void {
     this.clearFlushTimer();
+    this.clearAgeTimer();
     this.doneSent = true;
   }
 
@@ -138,6 +146,23 @@ export class AppendStream {
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
+    }
+  }
+
+  private startAgeTimer(): void {
+    if (this.ageTimer || this.doneSent || !this.opts.onAge) return;
+    const delay = Math.max(1, this.opts.maxAgeMs ?? MAX_STREAM_AGE_MS);
+    this.ageTimer = setTimeout(() => {
+      this.ageTimer = null;
+      if (this.doneSent) return;
+      this.opts.onAge?.();
+    }, delay);
+  }
+
+  private clearAgeTimer(): void {
+    if (this.ageTimer) {
+      clearTimeout(this.ageTimer);
+      this.ageTimer = null;
     }
   }
 
@@ -208,6 +233,7 @@ export class AppendStream {
       if (resp?.id && !this.streamMsgId) this.streamMsgId = resp.id;
       if (state === "generating") this.buffer = this.buffer.slice(frame.consumed);
       this.lastFlushAt = Date.now();
+      if (state === "generating") this.startAgeTimer();
       const elapsedMs = this.lastFlushAt - frameStartedAt;
       const remaining = this.buffer.length;
       if (elapsedMs >= SLOW_FRAME_MS) {

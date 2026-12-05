@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppendStream, MAX_FRAME_BYTES, type AppendStreamFrameInfo } from "../../src/relay/stream-session";
 import { resetMsgSeqAllocator } from "../../src/relay/msg-seq";
 
@@ -231,5 +231,54 @@ describe("AppendStream", () => {
         .join("")
         .replace(/\n/g, ""),
     ).toBe(line);
+  });
+});
+
+describe("AppendStream age", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("notifies once after maxAgeMs and stops after dispose", async () => {
+    vi.useFakeTimers();
+    let aged = 0;
+    const { api } = makeFakeApi();
+    const stream = new AppendStream(api as never, {} as never, "openid-x", "msg-t", {
+      throttleMs: 1,
+      maxAgeMs: 1000,
+      onAge: () => {
+        aged += 1;
+      },
+    });
+
+    await stream.append("frame");
+    await stream.flush();
+    expect(aged).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(999);
+    expect(aged).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(aged).toBe(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(aged).toBe(1);
+
+    stream.dispose();
+  });
+
+  it("clears the age timer on done", async () => {
+    vi.useFakeTimers();
+    let aged = 0;
+    const { api } = makeFakeApi();
+    const stream = new AppendStream(api as never, {} as never, "openid-x", "msg-t", {
+      throttleMs: 1,
+      maxAgeMs: 1000,
+      onAge: () => {
+        aged += 1;
+      },
+    });
+
+    await stream.append("frame");
+    await stream.done();
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(aged).toBe(0);
   });
 });

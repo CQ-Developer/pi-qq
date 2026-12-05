@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BubbleWriter } from "../../src/relay/bubble-writer";
 import { ReplyBudget } from "../../src/quota/reply-quota";
 
-function makeWriter(failures = 0) {
+function makeWriter(failures = 0, maxStreamAgeMs?: number) {
   const calls: Array<Record<string, unknown>> = [];
   let failuresLeft = failures;
   const api = {
@@ -28,6 +28,7 @@ function makeWriter(failures = 0) {
     openid: "openid-u",
     msgId: "msg-1",
     startedAt: Date.now(),
+    maxStreamAgeMs,
     onWarn: () => {},
   });
   return { writer, calls };
@@ -169,6 +170,39 @@ describe("BubbleWriter DONE failure", () => {
     await writer.flush();
     await expect(writer.done()).resolves.toBe(false);
     expect(doneAttempts).toBe(1);
+  });
+});
+
+describe("BubbleWriter stream age rotation", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("rotates an aged tool stream and repeats the tool header on the result", async () => {
+    vi.useFakeTimers();
+    const { writer, calls } = makeWriter(0, 1000);
+
+    try {
+      writer.pushTool("bash", { command: "sleep 120" });
+      await writer.whenIdle();
+      const beforeAge = calls.length;
+      expect(beforeAge).toBeGreaterThan(0);
+
+      await vi.advanceTimersByTimeAsync(1000);
+      await writer.whenIdle();
+      const afterAge = calls.length;
+      expect(afterAge).toBeGreaterThan(beforeAge);
+      expect(calls.at(-1)?.input_state).toBe(10);
+
+      writer.pushToolResult("done", false, "bash", { command: "sleep 120" });
+      await writer.whenIdle();
+
+      const resultCalls = calls.slice(afterAge);
+      const resultContent = resultCalls.map((call) => call.content_raw as string).join("");
+      expect(resultContent).toContain("## 💻 bash");
+      expect(resultContent).toContain("done");
+      expect(resultCalls[0]?.stream_msg_id).toBeUndefined();
+    } finally {
+      writer.dispose();
+    }
   });
 });
 

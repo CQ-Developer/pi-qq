@@ -1,6 +1,6 @@
 # pi-qq 流式可观测性与诊断修正计划
 
-> 状态：F1–F3 已实施并验证；2.1.1 已发布；F4/F5 待定
+> 状态：F1–F4 已实施；F5 待定；2.1.1 已发布
 > 依据：2026-12-02–04 运行日志（32,551 行 / 7.7 MiB，16 个 QQ run，4.70 小时活跃）
 > 日期：2026-12-05
 
@@ -15,7 +15,7 @@
 | F3 `streamBubbles` 诊断 | ✅ 已完成 | 活动流目标与最近入站分离，含测试                                       |
 | 文档与 CI               | ✅ 已完成 | `doc/todo.md`、`CHANGELOG.md`、lint/typecheck/test/format/pack         |
 | 真实 QQ 验证            | ✅ 通过   | F1/F3 真实验证通过；F2 由单测覆盖，未跑真实长错误探针                  |
-| F4 主动 rotate          | ⬜ 未实施 | 按计划延后，独立实验                                                   |
+| F4 主动 rotate          | ✅ 已完成 | 570s 自动 rotate；工具结果重发 header；含 fake timer 测试              |
 | F5 `msg_seq` 探针       | ⬜ 未实施 | 仅调查，无复现不改分配器                                               |
 | 交付记录/发布           | ✅ 已完成 | `delivery.2.1.1.md` 已发布；`v2.1.1` tag、npm、GitHub Release 均已创建 |
 
@@ -50,7 +50,7 @@
 | F1  | 空闲 `/last` 增加 `outbound` 元数据日志 | P2     | 是             |
 | F2  | 模型错误文本截断到 500 字，记录原始长度 | P2     | 是             |
 | F3  | `streamBubbles` 按活动流目标报告        | P3     | 可选           |
-| F4  | 600 秒前主动 rotate 流                  | P3     | 可选，建议延后 |
+| F4  | 600 秒前主动 rotate 流                  | P3     | 可选（已完成） |
 | F5  | `msg_seq` 分配诊断与 40054005 探针      | P3     | 仅调查         |
 
 ### 2.2 不做
@@ -230,26 +230,32 @@ streamBubbles: this.streamMsgId ? this.streamBubbles : 0,
 - 不再用不同 msgId 的 `remaining - streamBubbles` 计算估算值。
 - 不影响任何发送逻辑。
 
-### 4.4 F4：600 秒前主动 rotate（可选，建议延后）
+### 4.4 F4：600 秒前主动 rotate
+
+**状态**：已完成（2026-12-05）
 
 **现状**
 
 两次 `40034020` 都发生在长工具静默后：流从工具开始保持打开，超过约 600 秒，工具结果帧才失败。恢复已能送达，但多一次 400 和 buffer 重放。
 
-**可选方案**
+**实现**
 
-- 在 `BubbleWriter` 或 `AppendStream` 增加 `MAX_STREAM_AGE_MS = 570_000`。
-- 计时器到点时入队 `rotateStream("age")`：flush、done、释放当前流；下一次 append 自动新建流。
-- 在 `dispose()`、正常 rotate、run 结束时清理计时器。
-- 使用 fake timers 测试：570 秒前不 rotate；到点 rotate；rotate 失败走现有 `handleStreamError`；不丢 buffer。
+- `src/relay/stream-session.ts` 新增 `MAX_STREAM_AGE_MS = 570_000`；`AppendStream` 在首个 `generating` 帧发送成功后启动计时器，`done()` / `dispose()` 清除。
+- `AppendStreamOptions` 新增 `maxAgeMs` 和 `onAge`；带 `streamMsgId` 的 resume 在构造时启动计时器。
+- `BubbleWriter` 传入 `onAge`，同一流到点后入队 `rotateStream("age")`；`RotateReason` 增加 `"age"`。
+- 若 rotate 时工具仍处于打开状态，下一次工具结果重发 `formatToolLine()` 头部，避免新气泡只有结果、没有工具上下文。
+- 计时器与 `append` / `rotateStream` 共用 writer 队列；流已被替换时忽略旧流的到点回调。
 
-**风险**
+**测试**
 
-- 长工具期间多一个气泡，`replyType: full` 的消息数增加。
-- 计时器与 `append` / `rotateStream` 的队列竞态需要覆盖测试。
-- 不是送达正确性的必要条件。
+- `test/relay/stream-session.test.ts`：999ms 不触发、1000ms 触发一次、`dispose()` 后不再触发、`done()` 清除计时器。
+- `test/relay/bubble-writer.test.ts`：fake timer 下长工具流 rotate；工具结果在新流中重发 `## 💻 bash` 头部。
 
-**决策**：本计划不实施；等 F1–F3 稳定后单独实验，或在 `doc/todo.md` 保留为优化项。
+**风险与缓解**
+
+- 长工具可能多一个气泡；`replyType: full` 的消息数略增。
+- 计时器只对超过 570s 的流生效；普通短 run 不受影响。
+- rotate 失败仍走现有 `handleStreamError`，恢复语义不变。
 
 ### 4.5 F5：`msg_seq` 诊断与 40054005 探针（仅调查）
 
@@ -291,7 +297,7 @@ msg seq allocated: msgId=<short> seq=<n> index=<n>
 | F1   | `test/qq/reply-sender.test.ts`、`test/index.test.ts`                                             |
 | F2   | `test/infra/display-format.test.ts`、`test/infra/log-message-keys.test.ts`、`test/index.test.ts` |
 | F3   | `test/quota/reply-quota.test.ts`、`test/quota/reply-quota-report.test.ts`                        |
-| F4   | `test/relay/bubble-writer.test.ts`、`test/relay/stream-session.test.ts`（如实施）                |
+| F4   | `test/relay/bubble-writer.test.ts`、`test/relay/stream-session.test.ts`                          |
 | F5   | `test/relay/msg-seq.test.ts`、`test/relay/stream-session.test.ts`（诊断断言）                    |
 
 ### 5.2 CI
@@ -311,6 +317,7 @@ npm pack --dry-run
 3. **steer + `/qq-test-budget`**：run 中发送 steer，再执行 `/qq-test-budget`，确认“活动流”显示原 run 的 `msg_id` 和气泡数；`estimated` 不误算。
 4. **回归**：长工具 >10 分钟，确认 `40034020` 恢复仍 `delivered=true`（不改恢复逻辑）。
 5. **日志量**：对比修改前后 `/last` 与流式日志行数，确认没有明显膨胀。
+6. **F4（可选）**：运行 >9.5 分钟的工具（如 `sleep 620`），确认 `bubble split` reason=`age`、结果在新流、工具头部重发、无 `40034020`。F4 的 570s 计时器已由 fake timer 单测覆盖，真实 QQ 验证可选。
 
 ## 6. 文档与发布
 
@@ -357,14 +364,14 @@ npm pack --dry-run
 
 ## 7. 风险与回滚
 
-| 风险                              | 影响                                       | 处理                                               |
-| --------------------------------- | ------------------------------------------ | -------------------------------------------------- |
-| F1 暴露 `msgId`/长度到 `outbound` | 低；这些字段已在 `outbound` 文本日志中出现 | 只记录短 `msgId` 和长度，不记录正文                |
-| F2 截断隐藏完整错误               | 用户看不到完整 provider 错误               | 日志记录原始长度；完整错误保留在 pi UI；不记录正文 |
-| F3 诊断输出变化                   | `/qq-test-budget` 文案和测试变化           | 更新中英文 i18n 与报告测试；不影响发送             |
-| F4 计时器竞态                     | 可能多气泡或与 append 冲突                 | 本计划不实施；单独实验并加 fake timer 测试         |
-| F5 日志量增加                     | debug 日志略增                             | 只在 debug；可限制为 `seq===0` 或异常回退          |
-| 真实 QQ 环境差异                  | 某些账号/客户端行为不同                    | 以本次日志为基线，保留 `doc/todo.md` 的长期观察项  |
+| 风险                              | 影响                                       | 处理                                                    |
+| --------------------------------- | ------------------------------------------ | ------------------------------------------------------- |
+| F1 暴露 `msgId`/长度到 `outbound` | 低；这些字段已在 `outbound` 文本日志中出现 | 只记录短 `msgId` 和长度，不记录正文                     |
+| F2 截断隐藏完整错误               | 用户看不到完整 provider 错误               | 日志记录原始长度；完整错误保留在 pi UI；不记录正文      |
+| F3 诊断输出变化                   | `/qq-test-budget` 文案和测试变化           | 更新中英文 i18n 与报告测试；不影响发送                  |
+| F4 计时器与额外气泡               | 长工具可能多一个气泡，计时器需避免竞态     | 已实施；默认 570s 触发；fake timer 与工具头重发测试覆盖 |
+| F5 日志量增加                     | debug 日志略增                             | 只在 debug；可限制为 `seq===0` 或异常回退               |
+| 真实 QQ 环境差异                  | 某些账号/客户端行为不同                    | 以本次日志为基线，保留 `doc/todo.md` 的长期观察项       |
 
 回滚：F1–F3 相互独立，可单独 revert；均不改变送达路径。
 
@@ -378,7 +385,7 @@ npm pack --dry-run
 - ✅ 更新 `doc/todo.md`、`CHANGELOG.md`
 - ✅ `npm run lint` / `typecheck` / `test` / `format:check` / `pack --dry-run`
 - ✅ 真实 QQ 验证 F1–F3（F2 仅单测）
-- ⬜ 视需要决定 F4（主动 rotate）是否单独实施
+- ✅ F4（可选）：570s 主动 rotate + 工具头重发
 - ⬜ 视需要执行 F5 探针；无复现则不修改分配器
 - ✅ 新增交付记录 `doc/archive/delivery.2.1.1.md`
 - ✅ 打 `v2.1.1` tag 并推送，由 GitHub Actions 发布
@@ -453,3 +460,14 @@ npm pack --dry-run
 - GitHub Release：<https://github.com/CQ-Developer/pi-qq/releases/tag/v2.1.1>，包含 `.tgz` 和 `SHA256SUMS`。
 - npm：`@chen_hu_hu/pi-qq@2.1.1` 已发布，`latest` 已更新为 `2.1.1`。
 - `~/.pi/agent/pi-qq.json` 已恢复为 `{}`（默认 silent）。
+
+### 2026-12-05 F4
+
+- 改动：
+  - `src/relay/stream-session.ts`：`MAX_STREAM_AGE_MS = 570_000`；`AppendStream` 在首个 generating 帧后启动计时器；`done()` / `dispose()` 清除；支持 `maxAgeMs` / `onAge`。
+  - `src/relay/bubble-writer.ts`：`onAge` 入队 `rotateStream("age")`；工具流被 rotate 后，下一个工具结果重发 `formatToolLine()` 头部。
+- 测试：
+  - `test/relay/stream-session.test.ts`：999ms 不触发、1000ms 触发一次、`dispose()` / `done()` 清除计时器。
+  - `test/relay/bubble-writer.test.ts`：fake timer 下长工具流 rotate，结果新流包含工具头部。
+- 验证：`npm test` 通过（27 files / 290 tests）；lint、typecheck、format:check 通过。
+- 发布状态：F4 在 2.1.1 之后，当前位于 `CHANGELOG.md` 的 `[Unreleased]`；版本号仍为 `2.1.1`，待决定 2.2.0 发布。

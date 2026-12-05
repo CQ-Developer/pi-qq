@@ -13,7 +13,7 @@ import { t } from "../infra/i18n";
 import { shortId } from "../infra/short-id";
 
 type BlockKind = "none" | "thinking" | "tool" | "text";
-type RotateReason = "restart" | "thinking" | "text" | "tool" | "skill" | "split";
+type RotateReason = "restart" | "thinking" | "text" | "tool" | "skill" | "split" | "age";
 
 const MAX_RESUME_ATTEMPTS = 2;
 const MAX_BUBBLE_CHARS = 12_000;
@@ -60,6 +60,7 @@ interface BubbleWriterDeps {
   openid: string;
   msgId?: string;
   startedAt: number;
+  maxStreamAgeMs?: number;
   onWarn: (msg: string) => void;
 }
 
@@ -79,6 +80,7 @@ export class BubbleWriter {
   private blockClosed = false;
   private thinkingAtLineStart = true;
   private toolOpen = false;
+  private ageSplitTool = false;
   private queue: Promise<void> = Promise.resolve();
   private disposed = false;
   private terminalCode?: number;
@@ -134,6 +136,7 @@ export class BubbleWriter {
 
   pushThinking(delta: string): void {
     if (this.streamDead || this.disposed) return;
+    this.ageSplitTool = false;
     const newBubble = this.startsNewBlock("thinking");
     const prefix = this.beginBlock("thinking", newBubble);
     this.thinkingAtLineStart = delta.endsWith("\n");
@@ -147,6 +150,7 @@ export class BubbleWriter {
 
   pushText(text: string): void {
     if (this.streamDead || this.disposed) return;
+    this.ageSplitTool = false;
     const newBubble = this.startsNewBlock("text");
     const prefix = this.beginBlock("text", newBubble);
     this.push(`${prefix}${text}`, { blockBoundary: prefix.length > 0 || newBubble, newBubble, reason: "text" });
@@ -154,6 +158,7 @@ export class BubbleWriter {
 
   pushTool(name: string, args: unknown): void {
     if (this.streamDead || this.disposed) return;
+    this.ageSplitTool = false;
     this.toolOpen = true;
     const newBubble = this.lastKind !== "none";
     const prefix = this.beginBlock("tool", newBubble);
@@ -177,6 +182,7 @@ export class BubbleWriter {
 
   pushSkill(name: string): void {
     if (this.streamDead || this.disposed) return;
+    this.ageSplitTool = false;
     this.toolOpen = false;
     const newBubble = true;
     const prefix = this.beginBlock("tool", newBubble);
@@ -190,9 +196,11 @@ export class BubbleWriter {
 
   pushToolResult(result: unknown, isError: boolean, toolName?: string, args?: unknown): void {
     if (this.streamDead || this.disposed) return;
+    const followUpHeader = this.ageSplitTool && toolName ? `${formatToolLine(toolName, args)}\n\n` : "";
+    this.ageSplitTool = false;
     const prefix = this.beginBlock("tool");
     const language = toolName ? resultLanguage(toolName, args, isError) : "text";
-    this.push(`${prefix}${formatToolResult(result, isError, language)}`, {
+    this.push(`${prefix}${followUpHeader}${formatToolResult(result, isError, language)}`, {
       blockBoundary: prefix.length > 0,
       endTool: true,
     });
@@ -242,6 +250,7 @@ export class BubbleWriter {
     this.lastKind = "none";
     this.blockClosed = false;
     this.toolOpen = false;
+    this.ageSplitTool = false;
     this.fenceOpen = false;
     this.fenceLen = 0;
     this.fenceQuoted = false;
@@ -287,6 +296,7 @@ export class BubbleWriter {
 
   dispose(): void {
     this.disposed = true;
+    this.ageSplitTool = false;
     this.cur?.dispose();
     this.cur = null;
   }
@@ -508,11 +518,22 @@ export class BubbleWriter {
     const resume = this.pendingResume;
     this.pendingResume = undefined;
     const fresh = !resume || (resume.msgSeq === undefined && !resume.streamMsgId);
+    const holder: { stream?: AppendStream } = {};
     const stream = new AppendStream(bot.messageApi, bot.getCredentials(), this.deps.openid, this.deps.msgId, {
       resume,
+      maxAgeMs: this.deps.maxStreamAgeMs,
+      onAge: () => {
+        const aged = holder.stream;
+        if (!aged) return;
+        void this.enqueue(async () => {
+          if (this.disposed || this.streamDead || this.cur !== aged) return;
+          if (this.toolOpen) this.ageSplitTool = true;
+          await this.rotateStream("age");
+        });
+      },
       onError: (err) => {
         void this.enqueue(async () => {
-          if (this.disposed || this.cur !== stream) return;
+          if (this.disposed || this.cur !== holder.stream) return;
           this.handleStreamError(err);
         });
       },
@@ -534,6 +555,7 @@ export class BubbleWriter {
       },
       onDebug: (message) => log.debug("stream", message, { msgId: this.logMsgId() }),
     });
+    holder.stream = stream;
     this.cur = stream;
     if (fresh) this.deps.budget.noteStreamBubble(this.deps.msgId);
     if (isLogEnabled("debug")) {
