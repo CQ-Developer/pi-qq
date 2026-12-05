@@ -1,6 +1,6 @@
 # pi-qq 流式可观测性与诊断修正计划
 
-> 状态：F1–F3 已实施并验证；2.1.1 发布准备完成，待打 tag
+> 状态：F1–F3 已实施并验证；2.1.1 已发布；F4/F5 待定
 > 依据：2026-12-02–04 运行日志（32,551 行 / 7.7 MiB，16 个 QQ run，4.70 小时活跃）
 > 日期：2026-12-05
 
@@ -8,16 +8,16 @@
 
 > 图例：✅ 已完成 · ⏳ 待执行/待验证 · ⬜ 未实施/未开始
 
-| 阶段                    | 状态      | 说明                                                           |
-| ----------------------- | --------- | -------------------------------------------------------------- |
-| F1 空闲 `/last` 日志    | ✅ 已完成 | `sendStreamReply()` 改为 `outbound` scope，含测试              |
-| F2 模型错误截断         | ✅ 已完成 | 500 码点截断，记录原始长度，含测试                             |
-| F3 `streamBubbles` 诊断 | ✅ 已完成 | 活动流目标与最近入站分离，含测试                               |
-| 文档与 CI               | ✅ 已完成 | `doc/todo.md`、`CHANGELOG.md`、lint/typecheck/test/format/pack |
-| 真实 QQ 验证            | ✅ 通过   | F1/F3 真实验证通过；F2 由单测覆盖，未跑真实长错误探针          |
-| F4 主动 rotate          | ⬜ 未实施 | 按计划延后，独立实验                                           |
-| F5 `msg_seq` 探针       | ⬜ 未实施 | 仅调查，无复现不改分配器                                       |
-| 交付记录/发布           | ⏳ 进行中 | `delivery.2.1.1.md` 已建；待打 `v2.1.1` tag 并推送             |
+| 阶段                    | 状态      | 说明                                                                   |
+| ----------------------- | --------- | ---------------------------------------------------------------------- |
+| F1 空闲 `/last` 日志    | ✅ 已完成 | `sendStreamReply()` 改为 `outbound` scope，含测试                      |
+| F2 模型错误截断         | ✅ 已完成 | 500 码点截断，记录原始长度，含测试                                     |
+| F3 `streamBubbles` 诊断 | ✅ 已完成 | 活动流目标与最近入站分离，含测试                                       |
+| 文档与 CI               | ✅ 已完成 | `doc/todo.md`、`CHANGELOG.md`、lint/typecheck/test/format/pack         |
+| 真实 QQ 验证            | ✅ 通过   | F1/F3 真实验证通过；F2 由单测覆盖，未跑真实长错误探针                  |
+| F4 主动 rotate          | ⬜ 未实施 | 按计划延后，独立实验                                                   |
+| F5 `msg_seq` 探针       | ⬜ 未实施 | 仅调查，无复现不改分配器                                               |
+| 交付记录/发布           | ✅ 已完成 | `delivery.2.1.1.md` 已发布；`v2.1.1` tag、npm、GitHub Release 均已创建 |
 
 ## 1. 背景与判断
 
@@ -381,7 +381,7 @@ npm pack --dry-run
 - ⬜ 视需要决定 F4（主动 rotate）是否单独实施
 - ⬜ 视需要执行 F5 探针；无复现则不修改分配器
 - ✅ 新增交付记录 `doc/archive/delivery.2.1.1.md`
-- ⬜ 打 `v2.1.1` tag 并推送，由 GitHub Actions 发布
+- ✅ 打 `v2.1.1` tag 并推送，由 GitHub Actions 发布
 
 ## 9. 实施记录
 
@@ -446,3 +446,10 @@ npm pack --dry-run
 - 新增 `doc/archive/delivery.2.1.1.md`，记录本次范围、验证和风险。
 - `doc/todo.md` 保持限流与 `40054005` 两个长期观察项。
 - 待执行：`git tag v2.1.1` 并推送，由 GitHub Actions 完成发布。
+
+### 2026-12-05 2.1.1 发布
+
+- `v2.1.1` tag 已推送；GitHub Actions run `47475952478` 完成（37s）。
+- GitHub Release：<https://github.com/CQ-Developer/pi-qq/releases/tag/v2.1.1>，包含 `.tgz` 和 `SHA256SUMS`。
+- npm：`@chen_hu_hu/pi-qq@2.1.1` 已发布，`latest` 已更新为 `2.1.1`。
+- `~/.pi/agent/pi-qq.json` 已恢复为 `{}`（默认 silent）。
