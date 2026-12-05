@@ -61,7 +61,7 @@ The 78.0-minute observation has a caveat: a steer arrived at 15:53:45Z, so if QQ
 | Model error truncation | `index.ts`, `src/infra/display-format.ts`, `src/infra/log-message-keys.ts`                                                                                                                                  | Code-point-safe truncation; `log.modelErrorTruncated`.                                   |
 | Budget diagnostics     | `src/quota/reply-quota.ts`, `src/quota/reply-quota-report.ts`, `src/infra/i18n.ts`, `index.ts`                                                                                                              | Active stream target, active bubble count, target-aware estimate, reset on session stop. |
 | Tests                  | `test/qq/reply-sender.test.ts`, `test/index.test.ts`, `test/infra/display-format.test.ts`, `test/infra/log-message-keys.test.ts`, `test/quota/reply-quota.test.ts`, `test/quota/reply-quota-report.test.ts` | Coverage for the three changes.                                                          |
-| Documentation          | `doc/todo.md`, `CHANGELOG.md`, `doc/fix.md`                                                                                                                                                                 | Updated open work, release notes, and implementation record.                             |
+| Documentation          | `doc/todo.md`, `CHANGELOG.md`                                                                                                                                                                               | Updated open work and release notes.                                                     |
 
 ## 5. Verification
 
@@ -103,7 +103,6 @@ Active work is tracked in [doc/todo.md](../todo.md):
 
 ## 8. References
 
-- Implementation plan and execution record: [doc/fix.md](../fix.md).
 - Code: `src/qq/reply-sender.ts`, `src/infra/display-format.ts`, `src/infra/log-message-keys.ts`, `src/quota/reply-quota.ts`, `src/quota/reply-quota-report.ts`, `index.ts`.
 - Tests: `test/qq/reply-sender.test.ts`, `test/index.test.ts`, `test/infra/display-format.test.ts`, `test/infra/log-message-keys.test.ts`, `test/quota/reply-quota.test.ts`, `test/quota/reply-quota-report.test.ts`.
 - Previous delivery: [delivery.2.1.0.md](./delivery.2.1.0.md).

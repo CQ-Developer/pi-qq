@@ -5,11 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.2.0] - 2026-12-05
+
+### Fixed
+
+- Long-running tool streams are rotated after 570 seconds, before QQ's ~600-second lifetime expires, avoiding `40034020` and a failed frame replay.
 
 ### Changed
 
-- Streams are rotated after 570 seconds, before QQ's stream lifetime expires; a tool result after the rotation repeats the tool header.
+- A tool result after an age rotation repeats the tool header so the new bubble keeps context.
 
 ## [2.1.1] - 2026-12-05
 
@@ -274,7 +278,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added thinking labels, per-tool icons, model-error recovery, and idle-safe session handling.
 - Reorganized modules by bounded context and updated settings and delivery documentation.
 
-[Unreleased]: https://github.com/CQ-Developer/pi-qq/compare/v2.1.1...HEAD
+[Unreleased]: https://github.com/CQ-Developer/pi-qq/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/CQ-Developer/pi-qq/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/CQ-Developer/pi-qq/compare/v2.1.0...v2.1.1
 [1.7.1]: https://github.com/CQ-Developer/pi-qq/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/CQ-Developer/pi-qq/compare/v1.6.2...v1.7.0
