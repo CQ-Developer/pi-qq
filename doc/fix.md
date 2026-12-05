@@ -1,6 +1,6 @@
 # pi-qq 流式可观测性与诊断修正计划
 
-> 状态：F1–F4 已实施；F5 待定；2.1.1 已发布
+> 状态：F1–F4 已实施并验证；F5 待定；2.1.1 已发布；F4 待发 2.2.0
 > 依据：2026-12-02–04 运行日志（32,551 行 / 7.7 MiB，16 个 QQ run，4.70 小时活跃）
 > 日期：2026-12-05
 
@@ -14,8 +14,8 @@
 | F2 模型错误截断         | ✅ 已完成 | 500 码点截断，记录原始长度，含测试                                     |
 | F3 `streamBubbles` 诊断 | ✅ 已完成 | 活动流目标与最近入站分离，含测试                                       |
 | 文档与 CI               | ✅ 已完成 | `doc/todo.md`、`CHANGELOG.md`、lint/typecheck/test/format/pack         |
-| 真实 QQ 验证            | ✅ 通过   | F1/F3 真实验证通过；F2 由单测覆盖，未跑真实长错误探针                  |
-| F4 主动 rotate          | ✅ 已完成 | 570s 自动 rotate；工具结果重发 header；含 fake timer 测试              |
+| 真实 QQ 验证            | ✅ 通过   | F1/F3、F4 真实验证通过；F2 由单测覆盖，未跑真实长错误探针              |
+| F4 主动 rotate          | ✅ 已完成 | 570s 自动 rotate；工具结果重发 header；单测 + 真实 QQ 通过             |
 | F5 `msg_seq` 探针       | ⬜ 未实施 | 仅调查，无复现不改分配器                                               |
 | 交付记录/发布           | ✅ 已完成 | `delivery.2.1.1.md` 已发布；`v2.1.1` tag、npm、GitHub Release 均已创建 |
 
@@ -251,6 +251,11 @@ streamBubbles: this.streamMsgId ? this.streamBubbles : 0,
 - `test/relay/stream-session.test.ts`：999ms 不触发、1000ms 触发一次、`dispose()` 后不再触发、`done()` 清除计时器。
 - `test/relay/bubble-writer.test.ts`：fake timer 下长工具流 rotate；工具结果在新流中重发 `## 💻 bash` 头部。
 
+**真实 QQ**
+
+- 通过 `/reload` 加载 F4 代码后执行约 10 分钟的 `sleep 620` 工具。
+- QQ 侧看到工具结果以 `## 💻 bash` 开头，并收到 `DONE`；未观察到 `40034020` 或缺失输出。
+
 **风险与缓解**
 
 - 长工具可能多一个气泡；`replyType: full` 的消息数略增。
@@ -317,7 +322,7 @@ npm pack --dry-run
 3. **steer + `/qq-test-budget`**：run 中发送 steer，再执行 `/qq-test-budget`，确认“活动流”显示原 run 的 `msg_id` 和气泡数；`estimated` 不误算。
 4. **回归**：长工具 >10 分钟，确认 `40034020` 恢复仍 `delivered=true`（不改恢复逻辑）。
 5. **日志量**：对比修改前后 `/last` 与流式日志行数，确认没有明显膨胀。
-6. **F4（可选）**：运行 >9.5 分钟的工具（如 `sleep 620`），确认 `bubble split` reason=`age`、结果在新流、工具头部重发、无 `40034020`。F4 的 570s 计时器已由 fake timer 单测覆盖，真实 QQ 验证可选。
+6. **F4（已完成）**：`/reload` 加载 F4 后运行 `sleep 620`；QQ 侧看到结果新气泡带 `## 💻 bash` 头部并收到 `DONE`，未观察到 `40034020`。
 
 ## 6. 文档与发布
 
@@ -386,6 +391,7 @@ npm pack --dry-run
 - ✅ `npm run lint` / `typecheck` / `test` / `format:check` / `pack --dry-run`
 - ✅ 真实 QQ 验证 F1–F3（F2 仅单测）
 - ✅ F4（可选）：570s 主动 rotate + 工具头重发
+- ✅ F4 真实 QQ 验证（`/reload` + `sleep 620`）
 - ⬜ 视需要执行 F5 探针；无复现则不修改分配器
 - ✅ 新增交付记录 `doc/archive/delivery.2.1.1.md`
 - ✅ 打 `v2.1.1` tag 并推送，由 GitHub Actions 发布
@@ -470,4 +476,5 @@ npm pack --dry-run
   - `test/relay/stream-session.test.ts`：999ms 不触发、1000ms 触发一次、`dispose()` / `done()` 清除计时器。
   - `test/relay/bubble-writer.test.ts`：fake timer 下长工具流 rotate，结果新流包含工具头部。
 - 验证：`npm test` 通过（27 files / 290 tests）；lint、typecheck、format:check 通过。
-- 发布状态：F4 在 2.1.1 之后，当前位于 `CHANGELOG.md` 的 `[Unreleased]`；版本号仍为 `2.1.1`，待决定 2.2.0 发布。
+- 真实 QQ：`/reload` 后执行 `sleep 620`，QQ 侧看到结果以 `## 💻 bash` 开头并收到 `DONE`，未观察到 `40034020`。
+- 发布状态：F4 在 2.1.1 之后，当前位于 `CHANGELOG.md` 的 `[Unreleased]`；版本号仍为 `2.1.1`，建议作为 2.2.0 发布。
