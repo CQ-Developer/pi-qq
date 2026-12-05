@@ -1,6 +1,6 @@
 # pi-qq 流式可观测性与诊断修正计划
 
-> 状态：F1–F4 已实施并验证；F5 实验环境已建，待运行；2.1.1 已发布；F4 待发 2.2.0
+> 状态：F1–F5 探针验证完成；40054005 根因待定；2.1.1 已发布；F4 待发 2.2.0
 > 依据：2026-12-02–04 运行日志（32,551 行 / 7.7 MiB，16 个 QQ run，4.70 小时活跃）
 > 日期：2026-12-05
 
@@ -8,16 +8,16 @@
 
 > 图例：✅ 已完成 · ⏳ 待执行/待验证 · ⬜ 未实施/未开始
 
-| 阶段                    | 状态      | 说明                                                                   |
-| ----------------------- | --------- | ---------------------------------------------------------------------- |
-| F1 空闲 `/last` 日志    | ✅ 已完成 | `sendStreamReply()` 改为 `outbound` scope，含测试                      |
-| F2 模型错误截断         | ✅ 已完成 | 500 码点截断，记录原始长度，含测试                                     |
-| F3 `streamBubbles` 诊断 | ✅ 已完成 | 活动流目标与最近入站分离，含测试                                       |
-| 文档与 CI               | ✅ 已完成 | `doc/todo.md`、`CHANGELOG.md`、lint/typecheck/test/format/pack         |
-| 真实 QQ 验证            | ✅ 通过   | F1/F3、F4 真实验证通过；F2 由单测覆盖，未跑真实长错误探针              |
-| F4 主动 rotate          | ✅ 已完成 | 570s 自动 rotate；工具结果重发 header；单测 + 真实 QQ 通过             |
-| F5 `msg_seq` 探针       | ⏳ 待运行 | `pi-qq-test/.pi/extensions/seq-probe.ts` 已建；待真实 QQ 运行          |
-| 交付记录/发布           | ✅ 已完成 | `delivery.2.1.1.md` 已发布；`v2.1.1` tag、npm、GitHub Release 均已创建 |
+| 阶段                    | 状态          | 说明                                                                   |
+| ----------------------- | ------------- | ---------------------------------------------------------------------- |
+| F1 空闲 `/last` 日志    | ✅ 已完成     | `sendStreamReply()` 改为 `outbound` scope，含测试                      |
+| F2 模型错误截断         | ✅ 已完成     | 500 码点截断，记录原始长度，含测试                                     |
+| F3 `streamBubbles` 诊断 | ✅ 已完成     | 活动流目标与最近入站分离，含测试                                       |
+| 文档与 CI               | ✅ 已完成     | `doc/todo.md`、`CHANGELOG.md`、lint/typecheck/test/format/pack         |
+| 真实 QQ 验证            | ✅ 通过       | F1/F3、F4 真实验证通过；F2 由单测覆盖，未跑真实长错误探针              |
+| F4 主动 rotate          | ✅ 已完成     | 570s 自动 rotate；工具结果重发 header；单测 + 真实 QQ 通过             |
+| F5 `msg_seq` 探针       | ✅ 恢复已验证 | 真实 40054005 → 新流 seq=2/index=0 → DONE；根因仍未定位                |
+| 交付记录/发布           | ✅ 已完成     | `delivery.2.1.1.md` 已发布；`v2.1.1` tag、npm、GitHub Release 均已创建 |
 
 ## 1. 背景与判断
 
@@ -262,7 +262,9 @@ streamBubbles: this.streamMsgId ? this.streamBubbles : 0,
 - 计时器只对超过 570s 的流生效；普通短 run 不受影响。
 - rotate 失败仍走现有 `handleStreamError`，恢复语义不变。
 
-### 4.5 F5：`msg_seq` 诊断与 40054005 探针（仅调查）
+### 4.5 F5：`msg_seq` 诊断与 40054005 探针
+
+**状态**：恢复路径已验证（2026-12-05）；根因待定
 
 **现状**
 
@@ -291,6 +293,13 @@ msg seq allocated: msgId=<short> seq=<n> index=<n>
 - 启动：`pi -e ~/project/mine/pi-qq -e .pi/extensions/seq-probe.ts`；TUI 执行 `/seq-probe arm`，QQ 发送会产生至少两个流气泡的任务。
 - 预期日志：`captured` → `injecting` → `duplicate-rejected`（40054005）→ `post-injection-frame`（新 seq、index=0、无 stream_msg_id）→ 恢复送达。
 - 该实验验证恢复路径和真实 QQ 的去重行为，不证明历史故障的唯一根因。
+
+**真实验证（2026-12-05）**
+
+- 探针捕获 `ab59595e` 的 seq=0；下一个新流原 seq=1，被改成 seq=0 后真实 QQ 返回 `40054005`。
+- 恢复请求使用新 seq=2、`index=0`、无 `stream_msg_id`；随后 `index=1` 带 `stream_msg_id`，`index=2` 为 DONE。
+- 结论：`40054005` 的恢复路径完整可用。
+- 注意：这是探针主动注入的重复 seq，不是自然发生的故障；根因仍未定位。
 
 **不改分配器**
 
@@ -400,7 +409,7 @@ npm pack --dry-run
 - ✅ 真实 QQ 验证 F1–F3（F2 仅单测）
 - ✅ F4（可选）：570s 主动 rotate + 工具头重发
 - ✅ F4 真实 QQ 验证（`/reload` + `sleep 620`）
-- ⏳ F5 实验环境已建（`pi-qq-test/.pi/extensions/seq-probe.ts`），待运行探针
+- ✅ F5 探针恢复验证（真实 40054005 → 新流 seq=2/index=0 → DONE）
 - ✅ 新增交付记录 `doc/archive/delivery.2.1.1.md`
 - ✅ 打 `v2.1.1` tag 并推送，由 GitHub Actions 发布
 
@@ -494,3 +503,10 @@ npm pack --dry-run
 - 探针日志写入 `pi-qq-test/.pi/pi-qq/seq-probe.log`，只记录短哈希 ID 和请求元数据。
 - 预期验证：`40054005` 真实拒绝 → 新流 / 新 `msg_seq` / `index=0` / buffer 重放 → 恢复送达。
 - 状态：环境已建，待真实 QQ 运行；不改生产代码和分配器。
+
+### 2026-12-05 F5 探针结果
+
+- 真实 QQ 返回 `40054005`：`ab59595e` 的首流 seq=0 被复用到下一个新流（原 seq=1）。
+- 恢复：新流 seq=2、`index=0`、无 `stream_msg_id`；随后 `index=1` 带 `stream_msg_id`，`index=2` 为 DONE。
+- 结论：恢复路径通过；根因仍未定位，探针注入是主动构造，不是自然复现。
+- 探针日志：`pi-qq-test/.pi/pi-qq/seq-probe.log`。
