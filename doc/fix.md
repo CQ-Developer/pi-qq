@@ -1,6 +1,6 @@
 # pi-qq 流式可观测性与诊断修正计划
 
-> 状态：F1–F3 已实施；真实 QQ 验证进行中；F4/F5 待定
+> 状态：F1–F3 已实施；真实 QQ 验证通过（F2 仅单测）；F4/F5 待定
 > 依据：2026-12-02–04 运行日志（32,551 行 / 7.7 MiB，16 个 QQ run，4.70 小时活跃）
 > 日期：2026-12-04
 
@@ -14,7 +14,7 @@
 | F2 模型错误截断         | ✅ 已完成 | 500 码点截断，记录原始长度，含测试                             |
 | F3 `streamBubbles` 诊断 | ✅ 已完成 | 活动流目标与最近入站分离，含测试                               |
 | 文档与 CI               | ✅ 已完成 | `doc/todo.md`、`CHANGELOG.md`、lint/typecheck/test/format/pack |
-| 真实 QQ 验证            | ⏳ 进行中 | F1 行为、F3 已通过；F1 `outbound` 日志待开启 debug；F2 仅单测  |
+| 真实 QQ 验证            | ✅ 通过   | F1/F3 真实验证通过；F2 由单测覆盖，未跑真实长错误探针          |
 | F4 主动 rotate          | ⬜ 未实施 | 按计划延后，独立实验                                           |
 | F5 `msg_seq` 探针       | ⬜ 未实施 | 仅调查，无复现不改分配器                                       |
 | 交付记录/发布           | ⬜ 未开始 | 待真实 QQ 验证后按发布流程执行                                 |
@@ -377,7 +377,7 @@ npm pack --dry-run
 - ✅ F3（可选）：`BudgetSnapshot.streamMsgId` + 报告 + 测试
 - ✅ 更新 `doc/todo.md`、`CHANGELOG.md`
 - ✅ `npm run lint` / `typecheck` / `test` / `format:check` / `pack --dry-run`
-- ⏳ 真实 QQ 验证 F1–F3
+- ✅ 真实 QQ 验证 F1–F3（F2 仅单测）
 - ⬜ 视需要决定 F4（主动 rotate）是否单独实施
 - ⬜ 视需要执行 F5 探针；无复现则不修改分配器
 - ⬜ 新增交付记录并按发布流程打 tag
@@ -425,14 +425,15 @@ npm pack --dry-run
   - `npm run format:check` 通过
   - `npm pack --dry-run` 通过（54 files）
 - F4（主动 rotate）与 F5（`msg_seq` 探针）按计划未实施；保留为后续实验/调查。
-- 真实 QQ 验证尚未执行；需在 `pi-qq-test` 环境验证空闲 `/last`、长模型错误探针和 steer + `/qq-test-budget`。
 
-### 2026-12-05 真实 QQ 验证（进行中）
+### 2026-12-05 真实 QQ 验证（F1/F3 完成）
 
-- F1 行为：空闲 `/last` 收到与上次一致的文本，约 1s。`outbound` 日志待开启 `logLevel: "debug"` 后补验。
+- F1 行为：空闲 `/last` 收到与上次一致的文本，约 1s。
+- F1 日志：`2026-12-05T03:08:58.230Z`，`scope=outbound`，`msgKey=log.streamTiming`，`phase=last reply stream`，`msgId=bc09137c`，`textLength=44`。
 - F3 行为：steer 后 `/qq-test-budget` 输出符合预期：
   - 最近入站：`b225a5c5`
   - 活动流：`65c5ca88` / 3 个气泡
   - 预计剩余：`—（仅诊断）`
   - 已记录：被动 0 / 流式 5 / 0 个 msgId
 - 说明：被动 0 和 tracked 0 是因为本次没有文本被动回复；流式气泡不计入 limiter，属于现有设计。
+- F2：长错误路径由单测覆盖（3,700 → 501 码点），未启动真实长错误探针。
