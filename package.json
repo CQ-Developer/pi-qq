@@ -52,7 +52,7 @@
   },
   "dependencies": {
     "@tencent-connect/qqbot-connector": "^1.2.0",
-    "@tencent-connect/qqbot-nodejs": "^1.0.5",
+    "@tencent-connect/qqbot-nodejs": "^1.1.0",
     "qrcode-terminal": "^0.12.0"
   },
   "peerDependencies": {
@@ -66,13 +66,13 @@
     }
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "^1.4.0",
+    "@earendil-works/pi-coding-agent": "^1.10.0",
     "@eslint/js": "^10.0.1",
-    "@types/node": "^26.6.11",
-    "eslint": "^10.14.0",
-    "prettier": "^3.9.10",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.72.1",
-    "vitest": "^5.0.5"
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
   }
 }
